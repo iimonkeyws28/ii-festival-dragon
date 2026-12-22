@@ -278,4 +278,678 @@
           <div id="trainQText" style="font-size:1.15rem;font-weight:800;margin:10px 0 12px;"></div>
           <div id="trainOptions"></div>
           <div id="trainFeedback"></div>
-          <div style="margin-top:12px;text
+          <div style="margin-top:12px;text-align:right;">
+            <button id="trainNextBtn" class="btn btn-primary hidden" onclick="nextTrainQ()">下一題 ➡️</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 分頁 3：小龍與商店 -->
+    <div id="tab-dragon" class="hidden">
+      <div class="grid-2">
+        <div class="card">
+          <h2 style="margin-top:0;text-align:center;">我的 Q 版小龍</h2>
+          <div class="dragon-stage">
+            <div id="dragonSvgWrap"></div>
+            <p style="margin:8px 0 4px;font-weight:700;">選擇小龍皮膚顏色</p>
+            <div class="swatch-row" id="skinSwatches"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h2 style="margin-top:0;">⚔️ 升級答題攻擊值</h2>
+          <p style="color:var(--muted);margin-top:0;">每答對 1 題搶地題，就為隊伍貢獻「攻擊值」分數（上限 3）。</p>
+          <div id="atkUpgradeBox" style="background:#f8fafc;border-radius:14px;padding:14px;margin-bottom:16px;"></div>
+
+          <h2 style="margin-top:0;">🎒 隊伍歸屬感配件商店</h2>
+          <div class="grid-3" id="shopGrid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 教師後台 -->
+  <div id="teacherView" class="hidden">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div>
+          <h2 style="margin:0;">📊 教師即時監控後台（1207）</h2>
+          <small style="color:var(--muted);">即時同步全班 23 人答題迷思、五大區戰況與練習進度</small>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-red" onclick="resetGame()">重置戰局</button>
+          <button class="btn btn-outline" onclick="logout()">登出</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin-top:0;">🗺️ 五大區佔領戰況</h3>
+        <div id="teacherZones"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">🔍 日期題 vs. 習俗意義題 正確率</h3>
+        <div id="teacherTypeStats"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">⚠️ 全班迷思排行榜（錯誤率最高 Top 5）</h3>
+      <table>
+        <thead><tr><th>題目</th><th>類型</th><th>錯題次數 / 作答次數</th><th>錯誤率</th></tr></thead>
+        <tbody id="teacherMisconceptions"></tbody>
+      </table>
+    </div>
+
+    <div class="card" style="overflow-x:auto;">
+      <h3 style="margin-top:0;">👥 全班學生戰績（共 23 人）</h3>
+      <table>
+        <thead><tr><th>座號</th><th>隊伍</th><th>代幣</th><th>攻擊值</th><th>練功答對</th><th>搶地答對</th><th>總錯誤</th></tr></thead>
+        <tbody id="teacherStudents"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import { getDatabase, ref, onValue, set, update, get } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBOP791cdRumQUOsLe17ViZCScgYBu0qJI",
+    authDomain: "festival-dragon.firebaseapp.com",
+    projectId: "festival-dragon",
+    storageBucket: "festival-dragon.firebasestorage.app",
+    messagingSenderId: "558310690836",
+    appId: "1:558310690836:web:2bd1be290eb0b7f8651701",
+    databaseURL: "https://festival-dragon-default-rtdb.asia-southeast1.firebasedatabase.app"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  // ===== 常數與遊戲資料 =====
+  const TEAMS = {
+    red:    { id: "red",    name: "紅龍隊", color: "#ef4444", dark: "#b91c1c" },
+    blue:   { id: "blue",   name: "藍龍隊", color: "#3b82f6", dark: "#1d4ed8" },
+    green:  { id: "green",  name: "綠龍隊", color: "#10b981", dark: "#047857" },
+    yellow: { id: "yellow", name: "黃龍隊", color: "#f59e0b", dark: "#b45309" }
+  };
+
+  const VALID_SEATS = [];
+  for (let i = 1; i <= 24; i++) {
+    if (i === 12) continue;
+    VALID_SEATS.push(String(i).padStart(4, "0"));
+  }
+
+  const SKIN_COLORS = ["#6ee7b7", "#93c5fd", "#fca5a5", "#fde68a", "#c4b5fd", "#fdba74", "#f9a8d4"];
+
+  const SHOP_ITEMS = [
+    { id: "cape",     name: "隊徽披風",   price: 30,  desc: "與隊伍同色的帥氣披風" },
+    { id: "headband", name: "應援頭帶",   price: 25,  desc: "展現小隊精神的頭帶" },
+    { id: "flag",     name: "小隊旗幟",   price: 50,  desc: "插在背後超有歸屬感" },
+    { id: "glasses",  name: "酷帥墨鏡",   price: 40,  desc: "答題像高手一樣冷靜" },
+    { id: "crown",    name: "節日皇冠",   price: 80,  desc: "知識小王專屬榮耀" }
+  ];
+
+  const ZONES = [
+    { id: "traditional", name: "家鄉傳統節日", icon: "🏮" },
+    { id: "foreign",     name: "來自遠方的節日", icon: "🌊" },
+    { id: "national",    name: "國家的特殊節日", icon: "🇹🇼" },
+    { id: "role",        name: "不同角色的節日", icon: "💐" },
+    { id: "common",      name: "常見的節日",     icon: "🎈" }
+  ];
+
+  const STUDY_CARDS = {
+    traditional: [
+      { title: "除夕", date: "農曆十二月最後一天", info: "吃團圓飯（圍爐）、發壓歲錢、守歲，迎接新年。" },
+      { title: "農曆春節", date: "農曆正月初一", info: "貼春聯、走春拜年、穿新衣，祈求平安順遂。" },
+      { title: "元宵節", date: "農曆正月十五", info: "吃元宵/湯圓、賞花燈、猜燈謎、放天燈或炸寒單。" },
+      { title: "清明節", date: "國曆 4 月 4 日或 5 日", info: "掃墓祭祖、慎終追遠、吃潤餅。" },
+      { title: "端午節", date: "農曆五月初五", info: "紀念屈原、划龍舟、吃粽子、掛艾草與戴香包。" },
+      { title: "中秋節", date: "農曆八月十五", info: "賞月、吃月餅與柚子、團圓聚會。" },
+      { title: "邵族祖靈祭", date: "農曆八月前後（依部落傳統）", info: "南投日月潭邵族最重要祭典，感謝祖靈庇佑與祈求豐收。" },
+      { title: "阿美族豐年祭", date: "約每年 7～9 月（依部落而定）", info: "感謝祖靈賜予豐收，並透過歌舞傳承族群文化。" },
+      { title: "雲林布袋戲節", date: "每年約 10 月（雲林虎尾）", info: "結合在地文化特色，推廣傳統布袋戲偶戲藝術。" },
+      { title: "阿里山櫻花季", date: "每年約 3～4 月（嘉義阿里山）", info: "結合春季賞花與觀光的地方特色節慶活動。" }
+    ],
+    foreign: [
+      { title: "潑水節", date: "每年 4 月中旬（東南亞新年）", info: "互相潑水象徵洗去厄運、帶來祝福，常見於泰國、緬甸等地。" },
+      { title: "耶誕節（聖誕節）", date: "國曆 12 月 25 日", info: "源自基督教紀念耶穌誕生，現今會裝飾聖誕樹、報佳音、交換禮物。" }
+    ],
+    national: [
+      { title: "開國紀念日（元旦）", date: "國曆 1 月 1 日", info: "紀念中華民國開國，也是國曆一年的開始，常見升旗典禮。" },
+      { title: "國慶日（雙十節）", date: "國曆 10 月 10 日", info: "慶祝國家生日，會舉行國慶典禮、遊行與國慶焰火。" }
+    ],
+    role: [
+      { title: "母親節", date: "國曆 5 月第二個星期日", info: "感謝媽媽的辛勞與愛，常送康乃馨與寫卡片。" },
+      { title: "父親節", date: "國曆 8 月 8 日", info: "取「爸爸」諧音，感謝父親的付出與照顧。" },
+      { title: "教師節", date: "國曆 9 月 28 日", info: "紀念孔子誕辰，感謝老師的教導與關懷。" }
+    ],
+    common: [
+      { title: "兒童節", date: "國曆 4 月 4 日", info: "保障與重視兒童權益，學校常有慶祝活動。" },
+      { title: "春節與元宵提醒", date: "農曆正月初一 / 正月十五", info: "兩個都在農曆正月，常考兩者習俗區別！" },
+      { title: "國曆 vs. 農曆小撇步", date: "易混淆總複習", info: "元旦、國慶、父親節、教師節、耶誕節是國曆固定日期；母親節是 5 月第 2 個星期日。" }
+    ]
+  };
+
+  // 完整題庫（type: 'date' 日期題 | 'custom' 習俗/意義題）
+  const QUESTIONS = [
+    // 家鄉傳統節日
+    { id: "t1", zone: "traditional", type: "date", q: "「除夕」是在哪一天？", opts: ["農曆十二月最後一天", "農曆正月初一", "國曆 12 月 31 日", "農曆正月十五"], a: 0, exp: "除夕是農曆一年的最後一天，全家會一起吃團圓飯（圍爐）。" },
+    { id: "t2", zone: "traditional", type: "custom", q: "下列哪一項是「農曆春節」常見的活動？", opts: ["貼春聯、走春拜年", "划龍舟、掛艾草", "賞花燈、猜燈謎", "掃墓祭祖、吃潤餅"], a: 0, exp: "農曆正月初一會穿新衣、貼春聯、向長輩拜年。" },
+    { id: "t3", zone: "traditional", type: "date", q: "「元宵節」是農曆的哪一天？", opts: ["正月初一", "正月十五", "五月初五", "八月十五"], a: 1, exp: "農曆正月十五是元宵節，又稱小過年，會賞花燈、吃元宵。" },
+    { id: "t4", zone: "traditional", type: "custom", q: "哪一個節日有「吃湯圓/元宵、賞花燈、猜燈謎」的習俗？", opts: ["元宵節", "中秋節", "端午節", "清明節"], a: 0, exp: "元宵節的象徵活動是賞花燈、猜燈謎與吃元宵。" },
+    { id: "t5", zone: "traditional", type: "date", q: "「清明節」通常在國曆的哪一天？", opts: ["4 月 4 日或 5 日", "5 月 5 日", "8 月 15 日", "3 月 12 日"], a: 0, exp: "清明節是二十四節氣之一，因此看國曆，通常是 4 月 4 日或 5 日。" },
+    { id: "t6", zone: "traditional", type: "custom", q: "「清明節」最重要的意義是什麼？", opts: ["掃墓祭祖、慎終追遠", "紀念詩人屈原", "慶祝國家生日", "洗去過去的厄運"], a: 0, exp: "清明節大家會返鄉掃墓祭祖，表達對祖先的懷念。" },
+    { id: "t7", zone: "traditional", type: "date", q: "「端午節」是農曆的哪一天？", opts: ["正月初五", "五月初五", "八月初五", "十二月初五"], a: 1, exp: "端午節在農曆五月初五，正值天氣漸熱，有驅邪避疫的習俗。" },
+    { id: "t8", zone: "traditional", type: "custom", q: "下列哪一項「不是」端午節的傳統習俗？", opts: ["划龍舟、吃粽子", "掛艾草、戴香包", "吃月餅、賞月", "立蛋"], a: 2, exp: "吃月餅、賞月是「中秋節」的習俗喔！" },
+    { id: "t9", zone: "traditional", type: "date", q: "「中秋節」是農曆的哪一天？", opts: ["七月十五", "八月十五", "九月十五", "十月十五"], a: 1, exp: "農曆八月十五是中秋節，月亮又圓又亮。" },
+    { id: "t10", zone: "traditional", type: "custom", q: "「阿美族豐年祭」的主要意義是什麼？", opts: ["感謝祖靈賜予豐收並傳承文化", "慶祝元旦到來", "紀念屈原投江", "賞櫻花與觀光"], a: 0, exp: "阿美族豐年祭通常在每年 7～9 月舉辦，感謝祖靈保佑豐收。" },
+    { id: "t11", zone: "traditional", type: "custom", q: "「邵族祖靈祭」主要是哪一個原住民族的傳統祭典？", opts: ["阿美族", "泰雅族", "邵族", "布農族"], a: 2, exp: "邵族主要居住在南投日月潭一帶，祖靈祭是其最重要的祭典。" },
+    { id: "t12", zone: "traditional", type: "custom", q: "「雲林布袋戲節」與「阿里山櫻花季」屬於哪一類節慶？", opts: ["結合在地特色與產業的地方節慶", "全國放假的國定假日", "來自東南亞的新年節日", "感謝父母的節日"], a: 0, exp: "這兩個都是台灣各家鄉結合文化藝術或自然景觀舉辦的特色活動。" },
+    // 來自遠方的節日
+    { id: "f1", zone: "foreign", type: "custom", q: "東南亞「潑水節」互相潑水，代表什麼意義？", opts: ["洗去厄運、帶來好運與祝福", "比賽誰跑得比較快", "紀念戰爭勝利", "慶祝冬季來臨"], a: 0, exp: "泰國、緬甸等地的潑水節是新年慶典，潑水象徵洗淨過去、送上祝福。" },
+    { id: "f2", zone: "foreign", type: "date", q: "「潑水節」通常在每年的什麼時候舉辦？", opts: ["4 月中旬", "1 月 1 日", "10 月 10 日", "12 月 25 日"], a: 0, exp: "東南亞潑水節通常在每年國曆 4 月中旬舉行。" },
+    { id: "f3", zone: "foreign", type: "date", q: "「耶誕節（聖誕節）」是國曆的哪一天？", opts: ["11 月 25 日", "12 月 25 日", "12 月 31 日", "1 月 25 日"], a: 1, exp: "耶誕節固定在國曆 12 月 25 日。" },
+    { id: "f4", zone: "foreign", type: "custom", q: "下列哪一項是「耶誕節」常見的活動？", opts: ["裝飾聖誕樹、交換禮物", "吃粽子、掛艾草", "掃墓祭祖", "貼春聯、領紅包"], a: 0, exp: "耶誕節源自基督教紀念耶穌誕生，現在也常有聖誕樹與交換禮物活動。" },
+    // 國家的特殊節日
+    { id: "n1", zone: "national", type: "date", q: "「開國紀念日（元旦）」是國曆的哪一天？", opts: ["1 月 1 日", "2 月 28 日", "10 月 10 日", "12 月 25 日"], a: 0, exp: "國曆 1 月 1 日是元旦，也是中華民國開國紀念日。" },
+    { id: "n2", zone: "national", type: "date", q: "「國慶日（雙十節）」是國曆的哪一天？", opts: ["1 月 1 日", "8 月 8 日", "10 月 10 日", "9 月 28 日"], a: 2, exp: "國曆 10 月 10 日是國慶日，又稱為雙十節。" },
+    { id: "n3", zone: "national", type: "custom", q: "關於「國慶日」，下列哪一項敘述正確？", opts: ["慶祝國家生日，常有國慶典禮與焰火", "是農曆十月初十", "大家會一起吃月餅賞月", "是感謝老師的日子"], a: 0, exp: "國慶日是國曆 10 月 10 日，用來慶祝國家誕生。" },
+    // 不同角色的節日
+    { id: "r1", zone: "role", type: "date", q: "台灣的「母親節」是在什麼時候？", opts: ["國曆 5 月 8 日", "國曆 5 月第二個星期日", "農曆 5 月初五", "國曆 8 月 8 日"], a: 1, exp: "母親節不是固定幾號，而是國曆 5 月的第二個星期日！" },
+    { id: "r2", zone: "role", type: "date", q: "台灣的「父親節」是在哪一天？", opts: ["國曆 8 月 8 日", "國曆 8 月第二個星期日", "農曆 8 月 15 日", "國曆 5 月 1 日"], a: 0, exp: "台灣父親節取「八八」與「爸爸」諧音，固定在國曆 8 月 8 日。" },
+    { id: "r3", zone: "role", type: "date", q: "「教師節」是在哪一天？", opts: ["國曆 9 月 28 日", "國曆 9 月 1 日", "農曆 9 月 28 日", "國曆 10 月 10 日"], a: 0, exp: "教師節是國曆 9 月 28 日，也是至聖先師孔子的誕辰。" },
+    { id: "r4", zone: "role", type: "custom", q: "在「教師節」這天，我們主要紀念並感謝誰？", opts: ["感謝老師的教導與關懷", "感謝媽媽的辛勞", "感謝爸爸的照顧", "感謝祖靈庇佑"], a: 0, exp: "教師節用來感念孔子和所有老師的辛勞教導。" }
+  ];
+
+  // 常見的節日：以課本四大類核心題為主 + 兒童節常識
+  const COMMON_EXTRAS = [
+    { id: "c1", zone: "common", type: "date", q: "「兒童節」是國曆的哪一天？", opts: ["4 月 4 日", "5 月 1 日", "6 月 1 日", "3 月 8 日"], a: 0, exp: "台灣的兒童節是國曆 4 月 4 日，與清明節非常相近。" }
+  ];
+
+  const ALL_QUESTIONS = [...QUESTIONS, ...COMMON_EXTRAS];
+
+  function getQuestionsForZone(zoneId) {
+    if (zoneId === "common") return ALL_QUESTIONS; // 混合課本重點＋兒童節
+    return QUESTIONS.filter(q => q.zone === zoneId);
+  }
+
+  // ===== 全域狀態 =====
+  let state = {
+    students: {},
+    zones: {
+      traditional: { red: 0, blue: 0, green: 0, yellow: 0 },
+      foreign:     { red: 0, blue: 0, green: 0, yellow: 0 },
+      national:    { red: 0, blue: 0, green: 0, yellow: 0 },
+      role:        { red: 0, blue: 0, green: 0, yellow: 0 },
+      common:      { red: 0, blue: 0, green: 0, yellow: 0 }
+    },
+    stats: {
+      questions: {},
+      types: { date: { total: 0, wrong: 0 }, custom: { total: 0, wrong: 0 } }
+    }
+  };
+
+  let currentUser = null; // 4碼座號 or "TEACHER"
+  let activeTrainCat = "traditional";
+  let currentTrainQ = null;
+  let activeCaptureZone = null;
+  let currentCaptureQ = null;
+  let cooldownTimer = null;
+
+  // ===== 監聽 Firebase 即時資料 =====
+  onValue(ref(db, "game"), (snap) => {
+    const val = snap.val();
+    if (val) {
+      state.students = val.students || {};
+      state.zones = val.zones || state.zones;
+      state.stats = val.stats || { questions: {}, types: { date: { total: 0, wrong: 0 }, custom: { total: 0, wrong: 0 } } };
+    }
+    if (currentUser === "TEACHER") renderTeacher();
+    else if (currentUser) {
+      renderHud();
+      renderMap();
+      renderDragonPanel();
+    }
+  });
+
+  // ===== 登入與亂數分組 =====
+  window.handleLogin = async function () {
+    const code = document.getElementById("loginCode").value.trim();
+    const err = document.getElementById("loginError");
+    err.textContent = "";
+
+    if (code === "1207") {
+      currentUser = "TEACHER";
+      document.getElementById("loginView").classList.add("hidden");
+      document.getElementById("teacherView").classList.remove("hidden");
+      renderTeacher();
+      return;
+    }
+
+    if (!VALID_SEATS.includes(code)) {
+      err.textContent = "座號格式錯誤！請輸入 0001～0024（無 0012）";
+      return;
+    }
+
+    // 確認該座號是否已分配隊伍
+    const snap = await get(ref(db, `game/students/${code}`));
+    let me = snap.val();
+    if (!me) {
+      // 計算四隊人數，亂數選人數最少的一隊
+      const counts = { red: 0, blue: 0, green: 0, yellow: 0 };
+      Object.values(state.students || {}).forEach(s => { if (counts[s.team] !== undefined) counts[s.team]++; });
+      const minCount = Math.min(...Object.values(counts));
+      const candidates = Object.keys(counts).filter(k => counts[k] === minCount);
+      const pickedTeam = candidates[Math.floor(Math.random() * candidates.length)];
+
+      me = {
+        seat: code,
+        team: pickedTeam,
+        coins: 0,
+        atk: 1,
+        skin: SKIN_COLORS[Math.floor(Math.random() * SKIN_COLORS.length)],
+        owned: {},
+        equipped: {},
+        trainCorrect: 0,
+        captureCorrect: 0,
+        wrongCount: 0
+      };
+      await set(ref(db, `game/students/${code}`), me);
+      state.students[code] = me;
+    }
+
+    currentUser = code;
+    document.getElementById("loginView").classList.add("hidden");
+    document.getElementById("appHeader").classList.remove("hidden");
+    document.getElementById("studentView").classList.remove("hidden");
+    renderHud();
+    renderMap();
+    renderTrainCats();
+    renderStudyCards();
+    renderDragonPanel();
+  };
+
+  window.logout = function () {
+    currentUser = null;
+    document.getElementById("loginCode").value = "";
+    document.getElementById("appHeader").classList.add("hidden");
+    document.getElementById("studentView").classList.add("hidden");
+    document.getElementById("teacherView").classList.add("hidden");
+    document.getElementById("loginView").classList.remove("hidden");
+  };
+
+  function getMe() { return state.students[currentUser]; }
+
+  function renderHud() {
+    const me = getMe();
+    if (!me) return;
+    const t = TEAMS[me.team];
+    document.getElementById("hudSeat").textContent = `座號 ${me.seat}`;
+    const hudTeam = document.getElementById("hudTeam");
+    hudTeam.textContent = t.name;
+    hudTeam.style.background = t.color;
+    document.getElementById("hudCoins").textContent = me.coins || 0;
+    document.getElementById("hudAtk").textContent = me.atk || 1;
+  }
+
+  window.switchTab = function (name) {
+    ["map", "train", "dragon"].forEach((t, i) => {
+      document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== name);
+      document.querySelectorAll(".tab")[i].classList.toggle("active", t === name);
+    });
+    if (name === "dragon") renderDragonPanel();
+  };
+
+  // ===== 五大區地圖 =====
+  function getZoneOwner(zoneId) {
+    const scores = state.zones[zoneId] || { red: 0, blue: 0, green: 0, yellow: 0 };
+    let bestTeam = null, bestVal = 0;
+    Object.entries(scores).forEach(([team, val]) => {
+      if (val > bestVal) { bestVal = val; bestTeam = team; }
+    });
+    return { team: bestTeam, score: bestVal, scores };
+  }
+
+  function renderMap() {
+    const grid = document.getElementById("mapGrid");
+    grid.innerHTML = ZONES.map(z => {
+      const { team, scores } = getZoneOwner(z.id);
+      const bg = team ? TEAMS[team].color : "#64748b";
+      const ownerLabel = team ? `目前佔領：${TEAMS[team].name}` : "尚未被佔領（中立）";
+      return `
+        <div class="zone-card" style="background:linear-gradient(135deg, ${bg} 0%, ${team ? TEAMS[team].dark : '#475569'} 100%);" onclick="openCapture('${z.id}')">
+          <div>
+            <div style="font-size:2rem;">${z.icon}</div>
+            <div style="font-size:1.15rem;font-weight:800;margin-top:4px;">${z.name}</div>
+            <div style="font-size:0.82rem;opacity:0.95;margin-top:2px;">${ownerLabel}</div>
+          </div>
+          <div class="zone-scores">
+            <span class="mini-score">紅 ${scores.red || 0}</span>
+            <span class="mini-score">藍 ${scores.blue || 0}</span>
+            <span class="mini-score">綠 ${scores.green || 0}</span>
+            <span class="mini-score">黃 ${scores.yellow || 0}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.openCapture = function (zoneId) {
+    activeCaptureZone = zoneId;
+    const z = ZONES.find(x => x.id === zoneId);
+    document.getElementById("captureZoneTitle").textContent = `${z.icon} 搶地挑戰：${z.name}`;
+    document.getElementById("captureQuizCard").classList.remove("hidden");
+    nextCaptureQ();
+    document.getElementById("captureQuizCard").scrollIntoView({ behavior: "smooth" });
+  };
+
+  window.closeCapture = function () {
+    document.getElementById("captureQuizCard").classList.add("hidden");
+    activeCaptureZone = null;
+  };
+
+  window.nextCaptureQ = function () {
+    const pool = getQuestionsForZone(activeCaptureZone);
+    currentCaptureQ = pool[Math.floor(Math.random() * pool.length)];
+    document.getElementById("captureQMeta").textContent = currentCaptureQ.type === "date" ? "📅 日期題" : "🎉 習俗與意義題";
+    document.getElementById("captureQText").textContent = currentCaptureQ.q;
+    document.getElementById("captureFeedback").innerHTML = "";
+    document.getElementById("captureNextBtn").classList.add("hidden");
+    document.getElementById("captureOptions").innerHTML = currentCaptureQ.opts.map((opt, idx) =>
+      `<button class="quiz-opt" onclick="answerCapture(${idx}, this)">${opt}</button>`
+    ).join("");
+  };
+
+  async function recordStat(q, isCorrect) {
+    const qRef = state.stats.questions[q.id] || { q: q.q, type: q.type, total: 0, wrong: 0 };
+    qRef.total++;
+    if (!isCorrect) qRef.wrong++;
+    const tRef = state.stats.types[q.type] || { total: 0, wrong: 0 };
+    tRef.total++;
+    if (!isCorrect) tRef.wrong++;
+    await update(ref(db, "game/stats"), {
+      [`questions/${q.id}`]: qRef,
+      [`types/${q.type}`]: tRef
+    });
+  }
+
+  window.answerCapture = async function (idx, btnEl) {
+    const me = getMe();
+    const btns = document.querySelectorAll("#captureOptions .quiz-opt");
+    btns.forEach(b => b.disabled = true);
+    const ok = idx === currentCaptureQ.a;
+    await recordStat(currentCaptureQ, ok);
+
+    const fb = document.getElementById("captureFeedback");
+    if (ok) {
+      btnEl.classList.add("correct");
+      const pts = me.atk || 1;
+      const curScore = (state.zones[activeCaptureZone]?.[me.team]) || 0;
+      await update(ref(db, `game/zones/${activeCaptureZone}`), { [me.team]: curScore + pts });
+      await update(ref(db, `game/students/${me.seat}`), { captureCorrect: (me.captureCorrect || 0) + 1 });
+      fb.innerHTML = `<div style="color:#166534;font-weight:800;margin-top:8px;">✅ 答對了！為 ${TEAMS[me.team].name} 加上 +${pts} 分！</div><div style="color:var(--muted);font-size:0.9rem;margin-top:4px;">解析：${currentCaptureQ.exp}</div>`;
+      document.getElementById("captureNextBtn").classList.remove("hidden");
+    } else {
+      btnEl.classList.add("wrong");
+      btns[currentCaptureQ.a].classList.add("correct");
+      await update(ref(db, `game/students/${me.seat}`), { wrongCount: (me.wrongCount || 0) + 1 });
+      startCooldown(fb, currentCaptureQ.exp, () => {
+        document.getElementById("captureNextBtn").classList.remove("hidden");
+      });
+    }
+  };
+
+  function startCooldown(container, exp, onDone) {
+    let sec = 5;
+    container.innerHTML = `<div class="cooldown">❌ 答錯囉！請先看解析，冷卻倒數 <span id="cdSec">${sec}</span> 秒<br><small style="font-weight:500;">解析：${exp}</small></div>`;
+    if (cooldownTimer) clearInterval(cooldownTimer);
+    cooldownTimer = setInterval(() => {
+      sec--;
+      const el = document.getElementById("cdSec");
+      if (el) el.textContent = sec;
+      if (sec <= 0) {
+        clearInterval(cooldownTimer);
+        onDone();
+      }
+    }, 1000);
+  }
+
+  // ===== 練功區 =====
+  function renderTrainCats() {
+    const wrap = document.getElementById("trainCatButtons");
+    wrap.innerHTML = ZONES.map(z =>
+      `<button class="btn ${activeTrainCat === z.id ? 'btn-primary' : 'btn-outline'}" onclick="selectTrainCat('${z.id}')">${z.icon} ${z.name}</button>`
+    ).join("");
+  }
+
+  window.selectTrainCat = function (catId) {
+    activeTrainCat = catId;
+    renderTrainCats();
+    backToStudy();
+    renderStudyCards();
+  };
+
+  function renderStudyCards() {
+    const cards = STUDY_CARDS[activeTrainCat] || [];
+    document.getElementById("studyCardsGrid").innerHTML = cards.map(c => `
+      <div class="study-card">
+        <span class="badge">${c.date}</span>
+        <div style="font-weight:800;font-size:1.05rem;">${c.title}</div>
+        <div style="font-size:0.9rem;color:#475569;margin-top:4px;">${c.info}</div>
+      </div>
+    `).join("");
+  }
+
+  window.startTrainingQuiz = function () {
+    document.getElementById("trainModeArea").classList.add("hidden");
+    document.getElementById("trainQuizArea").classList.remove("hidden");
+    nextTrainQ();
+  };
+
+  window.backToStudy = function () {
+    document.getElementById("trainModeArea").classList.remove("hidden");
+    document.getElementById("trainQuizArea").classList.add("hidden");
+  };
+
+  window.nextTrainQ = function () {
+    const pool = getQuestionsForZone(activeTrainCat);
+    currentTrainQ = pool[Math.floor(Math.random() * pool.length)];
+    document.getElementById("trainQMeta").textContent = currentTrainQ.type === "date" ? "📅 日期練習" : "🎉 習俗意義練習";
+    document.getElementById("trainQText").textContent = currentTrainQ.q;
+    document.getElementById("trainFeedback").innerHTML = "";
+    document.getElementById("trainNextBtn").classList.add("hidden");
+    document.getElementById("trainOptions").innerHTML = currentTrainQ.opts.map((opt, idx) =>
+      `<button class="quiz-opt" onclick="answerTrain(${idx}, this)">${opt}</button>`
+    ).join("");
+  };
+
+  window.answerTrain = async function (idx, btnEl) {
+    const me = getMe();
+    const btns = document.querySelectorAll("#trainOptions .quiz-opt");
+    btns.forEach(b => b.disabled = true);
+    const ok = idx === currentTrainQ.a;
+    await recordStat(currentTrainQ, ok);
+
+    const fb = document.getElementById("trainFeedback");
+    if (ok) {
+      btnEl.classList.add("correct");
+      await update(ref(db, `game/students/${me.seat}`), {
+        coins: (me.coins || 0) + 10,
+        trainCorrect: (me.trainCorrect || 0) + 1
+      });
+      fb.innerHTML = `<div style="color:#166534;font-weight:800;margin-top:8px;">✅ 答對了！獲得 +10 練功金幣！</div><div style="color:var(--muted);font-size:0.9rem;margin-top:4px;">解析：${currentTrainQ.exp}</div>`;
+      document.getElementById("trainNextBtn").classList.remove("hidden");
+    } else {
+      btnEl.classList.add("wrong");
+      btns[currentTrainQ.a].classList.add("correct");
+      await update(ref(db, `game/students/${me.seat}`), { wrongCount: (me.wrongCount || 0) + 1 });
+      startCooldown(fb, currentTrainQ.exp, () => {
+        document.getElementById("trainNextBtn").classList.remove("hidden");
+      });
+    }
+  };
+
+  // ===== Q 版小龍 SVG 與商店 =====
+  function buildDragonSVG(skin, teamColor, eq) {
+    return `
+      <svg viewBox="0 0 220 220" width="210" height="210" xmlns="http://www.w3.org/2000/svg">
+        ${eq.flag ? `<line x1="168" y1="50" x2="168" y2="175" stroke="#78350f" stroke-width="5" stroke-linecap="round"/>
+          <polygon points="168,52 212,68 168,84" fill="${teamColor}" stroke="#fff" stroke-width="2"/>` : ""}
+        ${eq.cape ? `<path d="M72,118 Q48,165 56,192 Q110,178 164,192 Q172,165 148,118 Z" fill="${teamColor}" opacity="0.92"/>` : ""}
+        <ellipse cx="110" cy="148" rx="44" ry="42" fill="${skin}" stroke="#334155" stroke-width="3"/>
+        <ellipse cx="110" cy="154" rx="26" ry="26" fill="#fef9c3" opacity="0.85"/>
+        <ellipse cx="66" cy="142" rx="14" ry="22" transform="rotate(-22 66 142)" fill="${skin}" stroke="#334155" stroke-width="3"/>
+        <ellipse cx="154" cy="142" rx="14" ry="22" transform="rotate(22 154 142)" fill="${skin}" stroke="#334155" stroke-width="3"/>
+        <ellipse cx="86" cy="186" rx="14" ry="10" fill="${skin}" stroke="#334155" stroke-width="3"/>
+        <ellipse cx="134" cy="186" rx="14" ry="10" fill="${skin}" stroke="#334155" stroke-width="3"/>
+        <circle cx="110" cy="92" r="46" fill="${skin}" stroke="#334155" stroke-width="3"/>
+        <polygon points="78,56 66,30 92,48" fill="#fde68a" stroke="#334155" stroke-width="3"/>
+        <polygon points="142,56 154,30 128,48" fill="#fde68a" stroke="#334155" stroke-width="3"/>
+        ${eq.headband ? `<rect x="65" y="62" width="90" height="12" rx="6" fill="${teamColor}" stroke="#fff" stroke-width="2"/>` : ""}
+        ${eq.crown ? `<polygon points="86,48 92,26 110,40 128,26 134,48" fill="#facc15" stroke="#b45309" stroke-width="2.5"/>` : ""}
+        <circle cx="92" cy="92" r="8" fill="#1e293b"/><circle cx="94" cy="89" r="3" fill="#fff"/>
+        <circle cx="128" cy="92" r="8" fill="#1e293b"/><circle cx="130" cy="89" r="3" fill="#fff"/>
+        ${eq.glasses ? `<rect x="78" y="81" width="28" height="18" rx="6" fill="#0f172a"/>
+          <rect x="114" y="81" width="28" height="18" rx="6" fill="#0f172a"/>
+          <line x1="106" y1="89" x2="114" y2="89" stroke="#0f172a" stroke-width="4"/>` : ""}
+        <ellipse cx="78" cy="106" rx="8" ry="5" fill="#fb7185" opacity="0.5"/>
+        <ellipse cx="142" cy="106" rx="8" ry="5" fill="#fb7185" opacity="0.5"/>
+        <path d="M98,110 Q110,120 122,110" fill="none" stroke="#334155" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+    `;
+  }
+
+  function renderDragonPanel() {
+    const me = getMe();
+    if (!me) return;
+    const t = TEAMS[me.team];
+    document.getElementById("dragonSvgWrap").innerHTML = buildDragonSVG(me.skin || SKIN_COLORS[0], t.color, me.equipped || {});
+
+    document.getElementById("skinSwatches").innerHTML = SKIN_COLORS.map(c =>
+      `<div class="swatch" style="background:${c};" onclick="setSkin('${c}')"></div>`
+    ).join("");
+
+    // 攻擊升級框
+    const atk = me.atk || 1;
+    const box = document.getElementById("atkUpgradeBox");
+    if (atk >= 3) {
+      box.innerHTML = `<strong>目前攻擊值：${atk} / 3（已達最高上限！🔥）</strong>`;
+    } else {
+      const cost = atk === 1 ? 100 : 250;
+      const can = (me.coins || 0) >= cost;
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div><strong>目前攻擊值：${atk} / 3</strong><br><small style="color:var(--muted);">升級至 Lv.${atk + 1} 需要 <b>${cost}</b> 金幣</small></div>
+          <button class="btn btn-green" ${can ? "" : "disabled"} onclick="upgradeAtk(${cost})">升級攻擊力</button>
+        </div>
+      `;
+    }
+
+    // 商店
+    const owned = me.owned || {};
+    const eq = me.equipped || {};
+    document.getElementById("shopGrid").innerHTML = SHOP_ITEMS.map(item => {
+      const isOwned = !!owned[item.id];
+      const isEq = !!eq[item.id];
+      return `
+        <div class="shop-item ${isOwned ? "owned" : ""}">
+          <div style="font-weight:800;">${item.name}</div>
+          <div style="font-size:0.78rem;color:var(--muted);margin:4px 0;">${item.desc}</div>
+          ${isOwned
+            ? `<button class="btn ${isEq ? "btn-outline" : "btn-primary"}" style="padding:5px 10px;font-size:0.82rem;width:100%;" onclick="toggleEquip('${item.id}')">${isEq ? "卸下" : "裝備"}</button>`
+            : `<button class="btn btn-green" style="padding:5px 10px;font-size:0.82rem;width:100%;" ${(me.coins || 0) >= item.price ? "" : "disabled"} onclick="buyItem('${item.id}', ${item.price})">🪙 ${item.price} 購買</button>`
+          }
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.setSkin = async function (color) {
+    await update(ref(db, `game/students/${currentUser}`), { skin: color });
+  };
+  window.upgradeAtk = async function (cost) {
+    const me = getMe();
+    if ((me.coins || 0) < cost || (me.atk || 1) >= 3) return;
+    await update(ref(db, `game/students/${me.seat}`), { coins: me.coins - cost, atk: (me.atk || 1) + 1 });
+  };
+  window.buyItem = async function (id, price) {
+    const me = getMe();
+    if ((me.coins || 0) < price) return;
+    await update(ref(db, `game/students/${me.seat}`), {
+      coins: me.coins - price,
+      [`owned/${id}`]: true,
+      [`equipped/${id}`]: true
+    });
+  };
+  window.toggleEquip = async function (id) {
+    const me = getMe();
+    const cur = !!(me.equipped && me.equipped[id]);
+    await update(ref(db, `game/students/${me.seat}`), { [`equipped/${id}`]: !cur });
+  };
+
+  // ===== 教師後台 =====
+  function renderTeacher() {
+    document.getElementById("teacherZones").innerHTML = ZONES.map(z => {
+      const { team, scores } = getZoneOwner(z.id);
+      return `<div style="padding:6px 0;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <strong>${z.icon} ${z.name}</strong>
+        <span>佔領：<b style="color:${team ? TEAMS[team].color : '#64748b'}">${team ? TEAMS[team].name : "無"}</b>（紅${scores.red||0} / 藍${scores.blue||0} / 綠${scores.green||0} / 黃${scores.yellow||0}）</span>
+      </div>`;
+    }).join("");
+
+    const d = state.stats?.types?.date || { total: 0, wrong: 0 };
+    const c = state.stats?.types?.custom || { total: 0, wrong: 0 };
+    const dRate = d.total ? Math.round(((d.total - d.wrong) / d.total) * 100) : 0;
+    const cRate = c.total ? Math.round(((c.total - c.wrong) / c.total) * 100) : 0;
+    document.getElementById("teacherTypeStats").innerHTML = `
+      <p>📅 日期題正確率：<strong>${dRate}%</strong>（${d.total - d.wrong}/${d.total}）</p>
+      <p>🎉 習俗與意義題正確率：<strong>${cRate}%</strong>（${c.total - c.wrong}/${c.total}）</p>
+    `;
+
+    const qList = Object.values(state.stats?.questions || {})
+      .filter(x => x.total > 0)
+      .map(x => ({ ...x, rate: Math.round((x.wrong / x.total) * 100) }))
+      .sort((a, b) => b.rate - a.rate || b.wrong - a.wrong)
+      .slice(0, 5);
+
+    document.getElementById("teacherMisconceptions").innerHTML = qList.length
+      ? qList.map(x => `<tr><td>${x.q}</td><td>${x.type === "date" ? "日期題" : "習俗意義"}</td><td>${x.wrong} / ${x.total}</td><td style="color:#ef4444;font-weight:800;">${x.rate}%</td></tr>`).join("")
+      : `<tr><td colspan="4" style="text-align:center;color:var(--muted);">目前尚無答題紀錄</td></tr>`;
+
+    const stuRows = Object.values(state.students || {}).sort((a, b) => a.seat.localeCompare(b.seat));
+    document.getElementById("teacherStudents").innerHTML = stuRows.length
+      ? stuRows.map(s => `<tr>
+          <td>${s.seat}</td>
+          <td style="color:${TEAMS[s.team].color};font-weight:700;">${TEAMS[s.team].name}</td>
+          <td>${s.coins || 0}</td>
+          <td>${s.atk || 1}/3</td>
+          <td>${s.trainCorrect || 0}</td>
+          <td>${s.captureCorrect || 0}</td>
+          <td>${s.wrongCount || 0}</td>
+        </tr>`).join("")
+      : `<tr><td colspan="7" style="text-align:center;color:var(--muted);">尚無學生登入</td></tr>`;
+  }
+
+  window.resetGame = async function () {
+    if (!confirm("確定要清空所有學生進度、分數與答題紀錄，重新開局嗎？")) return;
+    await set(ref(db, "game"), {
+      students: {},
+      zones: {
+        traditional: { red: 0, blue: 0, green: 0, yellow: 0 },
+        foreign:     { red: 0, blue: 0, green: 0, yellow: 0 },
+        national:    { red: 0, blue: 0, green: 0, yellow: 0 },
+        role:        { red: 0, blue: 0, green: 0, yellow: 0 },
+        common:      { red: 0, blue: 0, green: 0, yellow: 0 }
+      },
+      stats: { questions: {}, types: { date: { total: 0, wrong: 0 }, custom: { total: 0, wrong: 0 } } }
+    });
+    alert("戰局已重置完成！");
+  };
+</script>
+</body>
+</html>
